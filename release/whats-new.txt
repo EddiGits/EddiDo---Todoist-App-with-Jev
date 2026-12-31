@@ -1,0 +1,4 @@
+3.0.0
+One list with Eddi Station and Claude, also offline
+Reminders pop up over any app
+Send a pop-up from Settings

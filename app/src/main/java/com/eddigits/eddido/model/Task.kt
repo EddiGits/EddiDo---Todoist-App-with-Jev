@@ -93,6 +93,8 @@ data class Task(
     val perDay: Int = 1,
     /** Habit check-ins: ISO date → count done that day. */
     val habitLog: Map<String, Int> = emptyMap(),
+    /** Its id on the shared list in the cloud; empty for one that is only on this phone. */
+    val sid: String = "",
 ) {
     fun doneOn(date: LocalDate): Int = habitLog[date.toString()] ?: 0
 
@@ -126,6 +128,7 @@ data class Task(
         .put("habit", habit)
         .put("perDay", perDay)
         .put("habitLog", JSONObject(habitLog))
+        .put("sid", sid)
 
     companion object {
         const val INBOX = "Inbox"
@@ -149,6 +152,7 @@ data class Task(
             habit = o.optBoolean("habit"),
             perDay = o.optInt("perDay", 1).coerceAtLeast(1),
             habitLog = o.optJSONObject("habitLog")?.let { h -> h.keys().asSequence().associateWith { h.optInt(it) } } ?: emptyMap(),
+            sid = o.optString("sid"),
         )
     }
 }

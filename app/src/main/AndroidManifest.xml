@@ -10,10 +10,21 @@
     <!-- Android 12: user-granted. Android 13+: USE_EXACT_ALARM is granted to alarm/reminder apps. -->
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" android:maxSdkVersion="32" />
     <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
+    <!-- For reminders as a pop-up over other apps, once the user allows it. -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <!-- So that changes made without a connection go to the shared list once there is one. -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+
+    <!-- Another app of the same owner with the same list: only one of the two brings up an item. -->
+    <queries>
+        <package android:name="com.usage.claudewidget" />
+    </queries>
 
     <application
         android:name=".EddiDoApp"
         android:allowBackup="true"
+        android:dataExtractionRules="@xml/backup_rules"
+        android:fullBackupContent="@xml/backup_rules_before_12"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher"
         android:label="@string/app_name"
@@ -44,6 +55,37 @@
             android:showWhenLocked="true"
             android:turnScreenOn="true"
             android:taskAffinity="" />
+
+        <activity
+            android:name=".alarm.PopActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:launchMode="singleTask"
+            android:showWhenLocked="true"
+            android:turnScreenOn="true"
+            android:taskAffinity=""
+            android:configChanges="orientation|screenSize|screenLayout|uiMode"
+            android:theme="@style/Theme.EddiDo.Popup" />
+
+        <!-- Says that the shared list was changed elsewhere. -->
+        <service
+            android:name=".cloud.PushService"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.google.firebase.MESSAGING_EVENT" />
+            </intent-filter>
+        </service>
+
+        <service
+            android:name=".cloud.SyncJob"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+
+        <!-- Tells Eddi Station who brings up the reminders. It answers only apps with the same signature. -->
+        <provider
+            android:name=".cloud.LinkProvider"
+            android:authorities="${applicationId}.link"
+            android:exported="true" />
 
         <receiver android:name=".alarm.ReminderReceiver" android:exported="false" />
         <receiver android:name=".alarm.ActionReceiver" android:exported="false" />

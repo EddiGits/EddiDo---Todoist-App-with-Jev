@@ -5,8 +5,14 @@ import com.eddigits.eddido.ai.AiProvider
 import com.eddigits.eddido.ai.AiResult
 import com.eddigits.eddido.ai.TaskAi
 import com.eddigits.eddido.ai.TimingHelper
+import com.eddigits.eddido.alarm.Alerts
+import com.eddigits.eddido.alarm.Notifications
 import com.eddigits.eddido.alarm.ReminderScheduler
+import com.eddigits.eddido.cloud.Cloud
+import com.eddigits.eddido.cloud.EddiStation
+import com.eddigits.eddido.cloud.SharedList
 import com.eddigits.eddido.model.Task
+import com.eddigits.eddido.model.toEpochMillis
 import com.eddigits.eddido.parse.ParsedTask
 import com.eddigits.eddido.parse.QuickAddParser
 import kotlinx.coroutines.CoroutineScope
@@ -34,16 +40,21 @@ import java.util.concurrent.ConcurrentHashMap
  */
 class TaskRepository private constructor(
     private val context: Context,
-    private val jevAi: TaskAi? = AiProvider.jev,
-    private val languageAi: TaskAi? = AiProvider.language,
-    private val helperAi: TimingHelper? = AiProvider.helper,
 ) {
+    // Asked each time, as the keys can be typed or taken away in the settings.
+    private val jevAi: TaskAi? get() = AiProvider.jev(context)
+    private val helperAi: TimingHelper? get() = AiProvider.helper(context)
+    private val languageAi: TaskAi? get() = null
+
     private val file = File(context.filesDir, "tasks.json")
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val lock = Any()
 
     private val _tasks = MutableStateFlow<List<Task>>(emptyList())
     val tasks: StateFlow<List<Task>> = _tasks.asStateFlow()
+
+    /** What the shared list hasn't got yet, oldest first. Saved with the tasks, so that neither goes without the other. */
+    private var waiting: List<JSONObject> = emptyList()
 
     private val _projects = MutableStateFlow(DEFAULT_PROJECTS)
     val projects: StateFlow<List<String>> = _projects.asStateFlow()
@@ -81,15 +92,15 @@ class TaskRepository private constructor(
         pend.jevDone = jevAi == null || pend.jev != null
         pend.languageDone = languageAi == null || pend.language != null
 
-        val task = pend.toTask(
-            Task(id = System.currentTimeMillis(), title = "", description = description, sourceText = pend.text),
+        val task = upsert(
+            pend.toTask(Task(id = newId(), title = "", description = description, sourceText = pend.text)),
         )
-        upsert(task)
         if (task.aiPending) {
             pend.written = task
             pending[task.id] = pend
             scope.launch {
                 coroutineScope {
+                    val jevAi = jevAi
                     if (jevAi != null) launch {
                         val r = if (pend.jevDone) pend.jev else cached(JEV, pend.text) { jevAi.analyze(pend.text, _projects.value, LocalDateTime.now()) }.await()
                         val help = r?.meaning?.needsHelp == true && languageAi == null && helperAi != null
@@ -172,8 +183,7 @@ class TaskRepository private constructor(
         }
         p.update()
         val next = p.toTask(current)
-        if (next != current) upsert(next)
-        p.written = next
+        p.written = if (next != current) upsert(next) else next
     }
 
     private fun finishAi(id: Long) {
@@ -236,20 +246,121 @@ class TaskRepository private constructor(
     suspend fun previewLanguage(text: String): AiResult? =
         languageAi?.let { ai -> cached(LANGUAGE, text) { ai.analyze(text.trim(), _projects.value, LocalDateTime.now()) }.await() }
 
-    fun upsert(task: Task) {
-        synchronized(lock) {
-            _tasks.update { list -> list.filterNot { it.id == task.id } + task }
+    /** Saves a task, new or changed, and returns it as it was saved. */
+    fun upsert(task: Task): Task = put(task) { old -> SharedList.change(old, task) }
+
+    /**
+     * [steps] gives the task as it is kept, and what the shared list has to be told about it. Without
+     * a shared list nothing is told, and connecting one brings it everything.
+     */
+    private fun put(task: Task, steps: (Task?) -> Pair<Task, List<JSONObject>>): Task {
+        val connected = Cloud.isConnected(context)
+        var told = false
+        val kept = synchronized(lock) {
+            val old = get(task.id)
+            val (kept, new) = if (connected) steps(old) else task.copy(sid = old?.sid.orEmpty()) to emptyList()
+            waiting = waiting + new
+            told = new.isNotEmpty()
+            _tasks.update { list -> list.filterNot { it.id == task.id } + kept }
             save()
+            kept
         }
-        ReminderScheduler.schedule(context, task)
+        ReminderScheduler.schedule(context, kept)
+        if (told) Cloud.soon(context)
+        return kept
     }
 
     fun delete(id: Long) {
+        val connected = Cloud.isConnected(context)
         synchronized(lock) {
+            val sid = get(id)?.sid.orEmpty()
+            if (connected && sid.isNotEmpty()) waiting = waiting + SharedList.remove(sid)
             _tasks.update { list -> list.filterNot { it.id == id } }
             save()
         }
         ReminderScheduler.cancel(context, id, includeSnooze = true)
+        Cloud.soon(context)
+    }
+
+    /** Takes a [delete] back. As a new one, since the shared list never takes back what is gone. */
+    fun restore(task: Task): Task = upsert(task.copy(id = newId(), sid = ""))
+
+    /** One for each, also when two are made at the same moment. */
+    private fun newId(): Long = synchronized(lock) {
+        var id = System.currentTimeMillis()
+        while (get(id) != null) id++
+        id
+    }
+
+    // The shared list.
+
+    /** What is to be sent next, at most [most] steps. */
+    fun waiting(most: Int): List<JSONObject> = synchronized(lock) { waiting.take(most) }
+
+    /** Everything open here goes on the list that was just connected, and what is on it comes here. */
+    fun onConnected() {
+        synchronized(lock) {
+            val (all, steps) = SharedList.connect(_tasks.value)
+            _tasks.value = all
+            waiting = steps
+            save()
+        }
+    }
+
+    /** What is here stays here. */
+    fun onDisconnected() {
+        synchronized(lock) {
+            waiting = emptyList()
+            save()
+        }
+        rescheduleAll()
+    }
+
+    /** Takes over the list's answer to [sent]. True when the list had no room for all of it. */
+    fun merge(sent: List<JSONObject>, items: List<JSONObject>, gone: Set<String>, refused: Set<String>): Boolean {
+        val before: Map<Long, Task>
+        val m = synchronized(lock) {
+            before = _tasks.value.associateBy { it.id }
+            val m = SharedList.merge(_tasks.value, sent, waiting.drop(sent.size), items, gone, refused)
+            if (sent.isNotEmpty() || m.waiting.isNotEmpty() || m.tasks != _tasks.value) {
+                _tasks.value = m.tasks
+                waiting = m.waiting
+                _projects.update { known -> known + m.tasks.map { it.project }.distinct().filter { it !in known } }
+                save()
+            }
+            m
+        }
+        m.removed.forEach {
+            ReminderScheduler.cancel(context, it.id, includeSnooze = true)
+            Notifications.dismiss(context, it.id)
+        }
+        m.tasks.forEach { t ->
+            val old = before[t.id]
+            if (old == t) return@forEach
+            ReminderScheduler.schedule(context, t)
+            if (t.completed && old?.completed == false) {
+                ReminderScheduler.cancel(context, t.id, includeSnooze = true)
+                Notifications.dismiss(context, t.id)
+            }
+        }
+        catchUp()
+        return m.full
+    }
+
+    /**
+     * Brings up what should have come up while the phone was off, or before it heard of it: anything
+     * between the last sign of life and now, and at most a day old.
+     */
+    fun catchUp() {
+        val now = System.currentTimeMillis()
+        val since = maxOf(Alerts.aliveAt(context), now - DAY)
+        // One of this very minute is on its way by its own alarm.
+        val missed = _tasks.value.filter { t ->
+            val at = t.fireAt()?.toEpochMillis() ?: return@filter false
+            at > since && at < now - MINUTE && !Alerts.hasRung(context, t, at) && !EddiStation.bringsUp(context, t)
+        }
+        Alerts.markAlive(context, now - MINUTE)
+        missed.forEach { Alerts.ring(context, it) }
     }
 
     /**
@@ -281,17 +392,20 @@ class TaskRepository private constructor(
         // Ticking a habit off in a list counts as meeting today's target.
         val t = if (done && found.habit) found.copy(habitLog = found.habitLog + (java.time.LocalDate.now().toString() to found.perDay)) else found
         val rec = t.recurrence
-        val updated = if (done && rec != null && t.due != null) {
+        val now = System.currentTimeMillis()
+        val repeats = done && rec != null && t.due != null
+        val updated = if (rec != null && done && t.due != null) {
             var next = rec.next(t.due)
             val now = LocalDateTime.now()
             // Skip occurrences already in the past (e.g. completing a week-old daily task).
             while (if (t.hasTime) !next.isAfter(now) else next.toLocalDate().isBefore(now.toLocalDate())) next = rec.next(next)
             t.copy(due = next)
         } else {
-            t.copy(completed = done, completedAt = if (done) System.currentTimeMillis() else null)
+            t.copy(completed = done, completedAt = if (done) now else null)
         }
-        upsert(updated)
-        return updated
+        // The shared list moves a repeating one on by itself, and only once if Eddi Station ticks it too.
+        return if (repeats && !t.habit && found.sid.isNotEmpty()) put(updated) { updated.copy(sid = found.sid) to listOf(SharedList.tick(found.sid, now, SharedList.of(found))) }
+        else upsert(updated)
     }
 
     /** Move an alarm/reminder [minutes] later without changing the task's date. */
@@ -325,6 +439,7 @@ class TaskRepository private constructor(
             val o = JSONObject(file.readText())
             val arr = o.optJSONArray("tasks") ?: JSONArray()
             _tasks.value = (0 until arr.length()).mapNotNull { runCatching { Task.fromJson(arr.getJSONObject(it)) }.getOrNull() }
+            o.optJSONArray("waiting")?.let { a -> waiting = (0 until a.length()).map { a.getJSONObject(it) } }
             o.optJSONArray("projects")?.let { a ->
                 _projects.value = (DEFAULT_PROJECTS + (0 until a.length()).map { a.getString(it) }).distinct()
             }
@@ -335,6 +450,7 @@ class TaskRepository private constructor(
         val o = JSONObject()
             .put("tasks", JSONArray(_tasks.value.map { it.toJson() }))
             .put("projects", JSONArray(_projects.value))
+            .put("waiting", JSONArray(waiting))
         val tmp = File(file.parentFile, "tasks.json.tmp")
         tmp.writeText(o.toString())
         tmp.renameTo(file)
@@ -345,6 +461,8 @@ class TaskRepository private constructor(
         private const val LANGUAGE = "language"
         private const val HELP = "help"
         private const val CACHE_MS = 2 * 60_000L
+        private const val MINUTE = 60_000L
+        private const val DAY = 24 * 60 * MINUTE
 
         val DEFAULT_PROJECTS = listOf(Task.INBOX, "Personal", "Work", "Shopping", "Health", "Finance", "Home", "Study")
 

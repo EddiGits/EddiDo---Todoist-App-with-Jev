@@ -70,6 +70,7 @@ import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.Inbox
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Tag
 import androidx.compose.material.icons.outlined.Today
 import androidx.compose.material.icons.outlined.WarningAmber
@@ -110,7 +111,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
-import com.eddigits.eddido.BuildConfig
 import com.eddigits.eddido.data.TaskRepository
 import com.eddigits.eddido.model.Task
 import com.eddigits.eddido.ui.theme.Brand
@@ -125,6 +125,7 @@ sealed interface Screen {
     data object Upcoming : Screen { override val title = "Upcoming" }
     data object Browse : Screen { override val title = "Browse" }
     data object Completed : Screen { override val title = "Completed" }
+    data object Settings : Screen { override val title = "Settings" }
     data class Project(val name: String) : Screen { override val title = name }
     data class Label(val name: String) : Screen { override val title = "@$name" }
 }
@@ -132,7 +133,7 @@ sealed interface Screen {
 private val taskOrder = compareBy<Task>({ it.due == null }, { it.due }, { it.priority }, { it.createdAt })
 
 @Composable
-fun EddiDoApp(repo: TaskRepository, store: AppStore) {
+fun EddiDoApp(repo: TaskRepository, store: AppStore, asked: Long? = null, onAsked: () -> Unit = {}) {
     val tasks by repo.tasks.collectAsState()
     val projects by repo.projects.collectAsState()
     var tab by rememberSaveable { mutableStateOf(Kind.TASK) }
@@ -144,6 +145,13 @@ fun EddiDoApp(repo: TaskRepository, store: AppStore) {
     val scope = rememberCoroutineScope()
     val view = LocalView.current
     val reduce = remember { reducedMotion(view) }
+    // A task that was tapped in a pop-up.
+    androidx.compose.runtime.LaunchedEffect(asked) {
+        if (asked == null) return@LaunchedEffect
+        tab = Kind.TASK
+        editing = asked
+        onAsked()
+    }
     var fabCenter by remember { mutableStateOf(Offset.Zero) }
     val reveal = remember { Animatable(0f) }
 
@@ -220,7 +228,8 @@ fun EddiDoApp(repo: TaskRepository, store: AppStore) {
 
             val fabColor by animateColorAsState(tab.accent, Motion.settle(), label = "fab")
             val fabScale by animateFloatAsState(if (composing) 0.6f else 1f, Motion.pop(), label = "fabScale")
-            FloatingActionButton(
+            // It would only be in the way of what is typed there.
+            if (tab != Kind.TASK || screen != Screen.Settings) FloatingActionButton(
                 onClick = { view.tick(); openComposer() },
                 containerColor = fabColor,
                 shape = RoundedCornerShape(18.dp),
@@ -278,7 +287,7 @@ fun EddiDoApp(repo: TaskRepository, store: AppStore) {
                 editing = null
                 repo.delete(id)
                 scope.launch {
-                    if (snackbar.showSnackbar("Deleted “${task.title}”", "Undo") == SnackbarResult.ActionPerformed) repo.upsert(task)
+                    if (snackbar.showSnackbar("Deleted “${task.title}”", "Undo") == SnackbarResult.ActionPerformed) repo.restore(task)
                 }
             },
         )
@@ -332,6 +341,7 @@ private fun TasksTab(
         Box(Modifier.weight(1f)) {
             when (screen) {
                 Screen.Browse -> BrowseScreen(tasks, projects, onScreen)
+                Screen.Settings -> SettingsScreen()
                 else -> TaskListScreen(screen, tasks, onToggle = onToggle, onOpen = onOpen)
             }
         }
@@ -430,6 +440,7 @@ private fun BrowseScreen(tasks: List<Task>, projects: List<String>, onOpen: (Scr
         }
         item { SectionHeader("More", 0) }
         item { BrowseRow(Icons.Outlined.CheckCircle, "Completed", tasks.count { it.completed }) { onOpen(Screen.Completed) } }
+        item { BrowseRow(Icons.Outlined.Settings, "Settings, shared list and pop-ups", 0) { onOpen(Screen.Settings) } }
     }
 }
 
@@ -479,6 +490,9 @@ private fun permissionProblems(ctx: Context): List<Pair<String, Intent>> {
     }
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !ctx.getSystemService(AlarmManager::class.java).canScheduleExactAlarms()) {
         out += "Allow exact alarms" to Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, pkg)
+    }
+    if (!Settings.canDrawOverlays(ctx)) {
+        out += "Let reminders pop up over other apps" to Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, pkg)
     }
     if (Build.VERSION.SDK_INT >= 34 && !nm.canUseFullScreenIntent()) {
         out += "Allow full-screen alarms" to Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, pkg)

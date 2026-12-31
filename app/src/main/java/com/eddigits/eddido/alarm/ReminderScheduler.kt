@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import com.eddigits.eddido.MainActivity
+import com.eddigits.eddido.cloud.EddiStation
 import com.eddigits.eddido.model.ReminderKind
 import com.eddigits.eddido.model.Task
 import com.eddigits.eddido.model.toEpochMillis
@@ -22,6 +23,7 @@ object ReminderScheduler {
         cancel(context, task.id)
         val at = task.fireAt() ?: return
         if (!at.isAfter(LocalDateTime.now())) return
+        if (EddiStation.bringsUp(context, task)) return
         scheduleAt(context, task, at)
     }
 

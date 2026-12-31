@@ -1,8 +1,11 @@
 .gradle/
+.kotlin/
 build/
 local.properties
-# Holds the OpenRouter key and signing passwords. Never commit.
+# Holds signing passwords. Never commit.
 secrets.properties
+# The Firebase project's file. Never commit.
+google-services.json
 *.jks
 *.keystore
 *.apk

@@ -4,4 +4,11 @@
         <item name="android:navigationBarColor">@android:color/transparent</item>
         <item name="android:windowBackground">#141414</item>
     </style>
+    <!-- A card over whatever is open. -->
+    <style name="Theme.EddiDo.Popup" parent="Theme.EddiDo">
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:backgroundDimEnabled">true</item>
+        <item name="android:backgroundDimAmount">0.5</item>
+    </style>
 </resources>

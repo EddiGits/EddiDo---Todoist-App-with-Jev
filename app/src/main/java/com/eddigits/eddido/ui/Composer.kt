@@ -144,7 +144,7 @@ fun Composer(
                 if (r != null) {
                     language = t to r
                     // Without Jev, the language model's own answer picks the tab.
-                    if (AiProvider.jev == null) r.kind?.let { k -> decider = KindDecider.decide(decider, mapOf(k to 0.9), t) }
+                    if (AiProvider.jev(view.context) == null) r.kind?.let { k -> decider = KindDecider.decide(decider, mapOf(k to 0.9), t) }
                 }
             }
         }

@@ -1,7 +1,6 @@
 package com.eddigits.eddido.ai
 
 import android.util.Log
-import com.eddigits.eddido.BuildConfig
 import com.eddigits.eddido.model.Kind
 import com.eddigits.eddido.model.Recurrence
 import com.eddigits.eddido.model.ReminderKind
@@ -23,12 +22,12 @@ import java.time.temporal.ChronoUnit
  * Everything OpenRouter-specific lives in this file.
  */
 class OpenRouterTaskAi(
-    private val apiKey: String = BuildConfig.OPENROUTER_API_KEY,
+    private val apiKey: String,
     private val models: List<Model> = listOf(
         // Best mix in a 9-model benchmark: 16/17 right, ~1.9 s, ~$0.0002 a call, thinking off.
         Model("deepseek/deepseek-v4.1-flash", fast = true),
         // Backup: 17/17 but ~3.7 s.
-        Model(BuildConfig.OPENROUTER_MODEL),
+        Model("typesafe/jev-router"),
     ).distinctBy { it.id },
 ) : TaskAi, TimingHelper {
 

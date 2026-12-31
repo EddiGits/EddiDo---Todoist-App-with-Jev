@@ -19,6 +19,7 @@ object Notifications {
     private const val CH_REMINDERS = "reminders"
     private const val CH_ALARMS = "alarms_v1"
     private const val CH_RUNNING = "running"
+    private const val CH_QUIET = "beside_popups"
     private const val FOCUS_ID = 7_000_001
     private const val FOCUS_PHASE_ID = 7_000_002
     private fun timerNotifId(id: Long) = 8_000_000 + (id % 1_000_000).toInt()
@@ -31,6 +32,7 @@ object Notifications {
                 enableVibration(true)
             },
         )
+        nm.createNotificationChannel(NotificationChannel(CH_QUIET, "Beside a pop-up", NotificationManager.IMPORTANCE_LOW))
         nm.createNotificationChannel(
             NotificationChannel(CH_ALARMS, "Alarms", NotificationManager.IMPORTANCE_HIGH).apply {
                 description = "Ringing alarms and timers"
@@ -139,7 +141,8 @@ object Notifications {
         runCatching { context.getSystemService(NotificationManager::class.java).notify(FOCUS_PHASE_ID, n) }
     }
 
-    fun show(context: Context, task: Task) {
+    /** [quiet] when the pop-up already makes itself heard; it then only stays in case that is missed. */
+    fun show(context: Context, task: Task, quiet: Boolean = false) {
         val nm = context.getSystemService(NotificationManager::class.java)
         val code = ReminderScheduler.requestCode(task.id)
         val open = PendingIntent.getActivity(
@@ -169,7 +172,7 @@ object Notifications {
                 .addAction(0, "Snooze 10 min", snooze)
                 .addAction(0, if (task.recurrence != null) "Dismiss" else "Dismiss & done", done)
         } else {
-            NotificationCompat.Builder(context, CH_REMINDERS)
+            NotificationCompat.Builder(context, if (quiet) CH_QUIET else CH_REMINDERS)
                 .setCategory(NotificationCompat.CATEGORY_REMINDER)
                 .setContentIntent(open)
                 .setAutoCancel(true)
@@ -180,7 +183,7 @@ object Notifications {
             .setSmallIcon(R.drawable.ic_stat_task)
             .setContentTitle(task.title)
             .setContentText(text)
-            .setPriority(NotificationCompat.PRIORITY_MAX)
+            .setPriority(if (quiet) NotificationCompat.PRIORITY_LOW else NotificationCompat.PRIORITY_MAX)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .build()
         if (task.reminder == ReminderKind.ALARM) n.flags = n.flags or Notification.FLAG_INSISTENT

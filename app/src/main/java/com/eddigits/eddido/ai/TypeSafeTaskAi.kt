@@ -1,7 +1,6 @@
 package com.eddigits.eddido.ai
 
 import android.util.Log
-import com.eddigits.eddido.BuildConfig
 import com.eddigits.eddido.model.Kind
 import com.eddigits.eddido.model.ReminderKind
 import com.eddigits.eddido.parse.Festivals
@@ -20,8 +19,8 @@ import java.time.LocalDateTime
  * Everything TypeSafe-specific lives in this file.
  */
 class TypeSafeTaskAi(
-    private val apiKey: String = BuildConfig.TYPESAFE_API_KEY,
-    private val model: String = BuildConfig.JEV_MODEL,
+    private val apiKey: String,
+    private val model: String = "jev-latest",
 ) : TaskAi {
 
     override suspend fun analyze(text: String, projects: List<String>, now: LocalDateTime): AiResult? {

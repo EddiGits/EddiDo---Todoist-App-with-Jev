@@ -1,6 +1,7 @@
 package com.eddigits.eddido.ai
 
-import com.eddigits.eddido.BuildConfig
+import android.content.Context
+import com.eddigits.eddido.cloud.Secrets
 import com.eddigits.eddido.model.Kind
 import com.eddigits.eddido.model.Recurrence
 import com.eddigits.eddido.model.ReminderKind
@@ -90,25 +91,27 @@ interface TaskAi {
 }
 
 /**
- * The one place providers are chosen, from the keys in secrets.properties.
- * - [jev]: TypeSafe Jev, ~0.4 s. Project, labels, priority, reminder.
- * - [language]: an OpenRouter chat model, ~2–5 s. Title, dates and repeats. Off by default.
- * - [offline]: keyword rules, used only when the AI cannot be reached.
+ * The one place providers are chosen, from the keys that were typed in the settings. The app itself
+ * holds none, since its install file is public.
+ * - [jev]: TypeSafe Jev, ~0.4 s. Tab, project, labels, priority, reminder and what the date means.
+ * - [helper]: an OpenRouter chat model, asked only when Jev says it needs help (see [JevMeaning.needsHelp]).
+ * - [offline]: keyword rules, used when there is no key or no connection.
  */
 object AiProvider {
-    val jev: TaskAi? by lazy { if (BuildConfig.TYPESAFE_API_KEY.isNotBlank()) TypeSafeTaskAi() else null }
-    /** Asked only when Jev says it needs help (see [JevMeaning.needsHelp]); off without an OpenRouter key. */
-    val helper: TimingHelper? by lazy { if (BuildConfig.OPENROUTER_API_KEY.isNotBlank()) OpenRouterTaskAi() else null }
+    private var jevNow: Pair<String, TaskAi>? = null
+    private var helperNow: Pair<String, TimingHelper>? = null
 
-    /** Off unless USE_OPENROUTER=true: a chat model on every pause as well (costlier). */
-    val language: TaskAi? by lazy {
-        if (BuildConfig.USE_OPENROUTER && BuildConfig.OPENROUTER_API_KEY.isNotBlank()) OpenRouterTaskAi() else null
+    @Synchronized
+    fun jev(context: Context): TaskAi? {
+        val key = Secrets.get(context).jevKey ?: return null
+        return (jevNow?.takeIf { it.first == key } ?: (key to TypeSafeTaskAi(key)).also { jevNow = it }).second
     }
-    val offline = OfflineTaskAi()
 
-    val label: String
-        get() = listOfNotNull(
-            jev?.let { "Jev ${BuildConfig.JEV_MODEL}" },
-            language?.let { "OpenRouter ${BuildConfig.OPENROUTER_MODEL}" },
-        ).joinToString(" + ").ifEmpty { "offline keyword sorting (no key)" }
+    @Synchronized
+    fun helper(context: Context): TimingHelper? {
+        val key = Secrets.get(context).openRouterKey ?: return null
+        return (helperNow?.takeIf { it.first == key } ?: (key to OpenRouterTaskAi(key)).also { helperNow = it }).second
+    }
+
+    val offline = OfflineTaskAi()
 }
