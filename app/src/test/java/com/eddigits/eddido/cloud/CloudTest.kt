@@ -42,6 +42,16 @@ class CloudTest {
         assertFalse(PushService.isNews(mapOf("popup" to "x")))
     }
 
+    @Test fun longNotesGoInSeveralRequests() {
+        val long = List(100) { SharedList.add(Task(it + 1L, "Call $it", description = "அ".repeat(3000), sid = "task-$it")) }
+        val first = Cloud.fitting(long)
+        assertTrue(first.size in 2..99)
+        assertTrue(first.sumOf { it.toString().toByteArray().size } <= 100_000)
+        assertEquals(long.take(first.size), first)
+        assertEquals("short ones all fit", 300, Cloud.fitting(List(300) { SharedList.add(Task(it + 1L, "Call $it", sid = "task-$it")) }).size)
+        assertEquals(emptyList<Any>(), Cloud.fitting(emptyList()))
+    }
+
     /** Never both, and never neither: who brings up what, with each version of Eddi Station. */
     @Test fun oneOfTheTwoAppsBringsUpAReminder() {
         val plain = Task(1, "Call", due = LocalDateTime.now(), hasTime = true, reminder = ReminderKind.NOTIFY, sid = "call")

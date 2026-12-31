@@ -37,6 +37,8 @@ import javax.crypto.spec.SecretKeySpec
 object Cloud {
     /** So many steps at a time; the list takes a thousand. */
     private const val AT_ONCE = 300
+    /** It takes no more than 200,000 bytes, and long notes add up. */
+    private const val BYTES_AT_ONCE = 100_000
 
     private val work = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val sending = Mutex()
@@ -110,8 +112,8 @@ object Cloud {
             val home = s.listAddress ?: return@withContext true
             val repo = TaskRepository.get(app)
             // More than one round when more waits, or when something has to go back on the list.
-            for (round in 1..5) {
-                val sent = repo.waiting(AT_ONCE)
+            for (round in 1..50) {
+                val sent = fitting(repo.waiting(AT_ONCE))
                 val answer = try {
                     ask("POST", "$home/list", key, request(sent))
                 } catch (_: IOException) {
@@ -169,6 +171,13 @@ object Cloud {
     // The network.
 
     internal class Answer(val code: Int, val body: String)
+
+    /** As many of the first [steps] as go in one request, and at least one. */
+    internal fun fitting(steps: List<JSONObject>): List<JSONObject> {
+        var bytes = 0
+        val fit = steps.takeWhile { bytes += it.toString().toByteArray().size + 1; bytes <= BYTES_AT_ONCE }
+        return fit.ifEmpty { steps.take(1) }
+    }
 
     private fun request(steps: List<JSONObject>): String =
         JSONObject().put("changes", JSONArray(steps)).put("zone", TimeZone.getDefault().id).put("app", "eddido").toString()
