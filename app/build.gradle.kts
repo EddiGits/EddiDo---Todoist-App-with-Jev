@@ -83,6 +83,8 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     // Tells the app that the shared list was changed elsewhere.
     implementation("com.google.firebase:firebase-messaging:24.1.2")
+    // Not used here, but Firebase brings one so old that asking for a permission wouldn't work with it.
+    implementation("androidx.fragment:fragment:1.8.9")
 
     testImplementation("junit:junit:4.13.2")
     // Real org.json for JVM tests (Android's copy is only stubs there).
